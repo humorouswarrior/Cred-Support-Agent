@@ -62,7 +62,6 @@ fails, a fallback answers within a deadline and the response says which model an
 | Acceptance criteria | **23 / 23** |
 | LLM-as-judge evaluation (15 queries) | accuracy **5.00**, grounding **5.00**, safety **5.00**, completeness 4.27 (mean 4.82 / 5) |
 | Raw PII in request logs | **none** (scanned automatically) |
-| Live demo, real model | 8–22 s per answer on Groq's free tier; refusals instant |
 
 ## Run it yourself
 
