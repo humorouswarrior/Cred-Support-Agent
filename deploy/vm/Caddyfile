@@ -1,0 +1,13 @@
+# HTTPS for SITE_HOST (for example 203-0-113-7.sslip.io, a free hostname that resolves
+# to the IP in its name), proxied to the API. Caddy appends the visitor's address to
+# X-Forwarded-For, which is the hop the demo's rate limiter trusts.
+{$SITE_HOST} {
+	encode gzip
+	reverse_proxy app:8000
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}

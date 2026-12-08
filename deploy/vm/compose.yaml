@@ -1,0 +1,36 @@
+# The public demo on one Linux VM: the API behind Caddy, which gets and renews a
+# Let's Encrypt certificate for SITE_HOST by itself. deploy.sh writes .env and runs
+#   docker compose up -d --build
+services:
+  app:
+    build:
+      context: ../..
+    command: ["uvicorn", "cred_support_agent.api:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file: .env            # GROQ_API_KEY and the CRED_* settings (written by deploy.sh, mode 600)
+    environment:
+      CRED_PUBLIC_DEMO: "1"
+    restart: unless-stopped
+    mem_limit: 1500m
+    expose: ["8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 120s
+      retries: 3
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_HOST: ${SITE_HOST:?set SITE_HOST}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [app]
+
+volumes:
+  caddy_data:
+  caddy_config:

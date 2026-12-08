@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Deploy (or update) the public demo on a fresh Ubuntu VM, e.g. an Oracle Cloud
+# Always Free instance. Run from your machine:
+#
+#   GROQ_KEY_FILE=~/.config/cred-demo/groq_key deploy/vm/deploy.sh ubuntu@203.0.113.7 [ssh key]
+#
+# It: installs Docker and adds swap if needed (first run), opens ports 80/443 in the
+# VM's own firewall (Oracle's Ubuntu images block them by default; the cloud
+# security list must allow them too), copies the committed tree of this repository
+# (git archive HEAD), writes .env with the Groq key over ssh's stdin (never on a
+# command line), and starts the API behind Caddy with HTTPS on <ip-with-dashes>.sslip.io.
+#
+# Settings (env, with defaults): CRED_GROQ_MODEL=openai/gpt-oss-120b,
+# CRED_GROQ_AGENT_MODEL=openai/gpt-oss-20b, CRED_LLM_DEADLINE=25,
+# CRED_DEMO_GLOBAL_PER_DAY=300, SITE_HOST=<ip>.sslip.io.
+set -euo pipefail
+
+target="${1:?usage: deploy.sh user@host [ssh-key]}"
+key="${2:-$HOME/.ssh/oracle_cred}"
+host="${target#*@}"
+site="${SITE_HOST:-${host//./-}.sslip.io}"
+model="${CRED_GROQ_MODEL:-openai/gpt-oss-120b}"
+agent_model="${CRED_GROQ_AGENT_MODEL:-openai/gpt-oss-20b}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(git -C "$here" rev-parse --show-toplevel)"
+ssh_=(ssh -i "$key" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$target")
+
+if [[ -n "$(git -C "$repo" status --porcelain)" ]]; then
+  echo "note: uncommitted changes are NOT deployed (the VM gets HEAD)" >&2
+fi
+
+echo "== preparing the VM"
+"${ssh_[@]}" 'bash -s' <<'EOF'
+set -euo pipefail
+if ! command -v docker >/dev/null; then
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose-v2 iptables-persistent >/dev/null
+  sudo usermod -aG docker "$USER"
+fi
+# small VMs (1 GB): add 2 GB of swap so the image build and the app fit
+if [ "$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)" -lt 3000 ] && ! swapon --show | grep -q .; then
+  sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap -q /swapfile && sudo swapon /swapfile
+  echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+fi
+# Oracle's Ubuntu images REJECT everything but ssh in iptables: allow 80 and 443
+for p in 80 443; do
+  sudo iptables -C INPUT -p tcp --dport $p -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 5 -p tcp --dport $p -j ACCEPT
+done
+sudo netfilter-persistent save >/dev/null 2>&1 || true
+mkdir -p ~/cred-demo
+EOF
+
+echo "== copying the code (HEAD $(git -C "$repo" rev-parse --short HEAD))"
+git -C "$repo" archive --format=tar HEAD | "${ssh_[@]}" 'rm -rf ~/cred-demo/src.new && mkdir -p ~/cred-demo/src.new && tar -x -C ~/cred-demo/src.new && rm -rf ~/cred-demo/src && mv ~/cred-demo/src.new ~/cred-demo/src'
+
+echo "== writing settings"
+{
+  if [[ -n "${GROQ_KEY_FILE:-}" ]]; then
+    printf 'GROQ_API_KEY=%s\n' "$(tr -d '[:space:]' < "$GROQ_KEY_FILE")"
+    printf 'CRED_LLM_BACKEND=groq/%s\nCRED_LLM_AGENT_BACKEND=groq/%s\nCRED_LLM_FALLBACK=mock\nCRED_LLM_DEADLINE=%s\n' \
+      "$model" "$agent_model" "${CRED_LLM_DEADLINE:-25}"
+  else
+    printf 'CRED_LLM_BACKEND=mock\n'
+  fi
+  printf 'CRED_DEMO_GLOBAL_PER_DAY=%s\nSITE_HOST=%s\n' "${CRED_DEMO_GLOBAL_PER_DAY:-300}" "$site"
+} | "${ssh_[@]}" 'umask 077 && cat > ~/cred-demo/src/deploy/vm/.env'
+
+echo "== building and starting (the first build takes several minutes)"
+"${ssh_[@]}" 'cd ~/cred-demo/src/deploy/vm && sudo docker compose up -d --build --remove-orphans && sudo docker image prune -f >/dev/null'
+
+echo "== waiting for https://$site"
+for _ in $(seq 1 60); do
+  if curl -fsS -m 10 "https://$site/health" >/dev/null 2>&1; then
+    echo "live: https://$site"
+    exit 0
+  fi
+  sleep 10
+done
+echo "not answering yet; check on the VM: cd ~/cred-demo/src/deploy/vm && sudo docker compose logs" >&2
+exit 1
