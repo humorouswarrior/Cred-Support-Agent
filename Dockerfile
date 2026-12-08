@@ -16,6 +16,9 @@
 
 ARG PYTHON_VERSION=3.12
 FROM python:${PYTHON_VERSION}-slim
+LABEL org.opencontainers.image.source="https://github.com/humorouswarrior/Cred-Support-Agent" \
+      org.opencontainers.image.description="Cred Support Agent: multi-agent loan-support assistant with layered guardrails" \
+      org.opencontainers.image.licenses="MIT"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

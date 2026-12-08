@@ -26,3 +26,22 @@ jobs:
         run: python -m pytest -q -p no:cacheprovider
       - name: Acceptance criteria
         run: python scripts/acceptance_check.py
+
+  # After the checks pass on main: publish the image to GitHub's container registry.
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to ghcr.io
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build and push ghcr.io/humorouswarrior/cred-support-agent
+        run: |
+          img=ghcr.io/humorouswarrior/cred-support-agent
+          docker build -t "$img:latest" -t "$img:${GITHUB_SHA::12}" .
+          docker push "$img:latest" && docker push "$img:${GITHUB_SHA::12}"
