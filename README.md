@@ -80,8 +80,9 @@ export CRED_LLM_BACKEND=groq/openai/gpt-oss-120b CRED_LLM_AGENT_BACKEND=groq/ope
 export CRED_LLM_FALLBACK=mock CRED_LLM_DEADLINE=25
 ```
 
-Docker: `docker build -t cred-support-agent .` then
-`docker run --rm -p 8000:8000 cred-support-agent uvicorn cred_support_agent.api:app --host 0.0.0.0`.
+Docker, using the image CI publishes after the checks pass:
+`docker run --rm -p 8000:8000 ghcr.io/humorouswarrior/cred-support-agent uvicorn cred_support_agent.api:app --host 0.0.0.0`
+(or build it yourself with `docker build -t cred-support-agent .`).
 To host it on any Ubuntu VM with automatic HTTPS: [`deploy/vm/deploy.sh`](deploy/vm/deploy.sh) (the demo runs on an
 Oracle Cloud free instance).
 
