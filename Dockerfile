@@ -42,7 +42,11 @@ RUN python bootstrap.py --system --model-only
 # the directories the project writes to writable by all users.
 ENV HOME=/tmp/home
 RUN mkdir -p /tmp/home /app/artifacts \
-    && chmod -R a+rwX /tmp/home /app/artifacts /app/transcripts
+    && chmod -R a+rwX /tmp/home /app/artifacts /app/transcripts \
+    && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
+
+# Not root by default (docker run --user still overrides it, as above).
+USER 10001
 
 EXPOSE 8000
 CMD ["python", "scripts/run_all.py", "--reset"]

@@ -13,6 +13,14 @@ services:
     restart: unless-stopped
     mem_limit: 1500m
     expose: ["8000"]
+    # hardening: not root, nothing in the image can change, no Linux capabilities, no privilege escalation.
+    # The vector index and request log are rebuilt in memory at every start (tmpfs).
+    user: "10001"
+    read_only: true
+    tmpfs: ["/tmp:size=256m", "/app/artifacts:size=256m,uid=10001", "/app/transcripts:size=16m,uid=10001"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
       interval: 30s
@@ -24,6 +32,11 @@ services:
     image: caddy:2
     restart: unless-stopped
     ports: ["80:80", "443:443"]
+    read_only: true                       # certificates live in the caddy_data volume
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]           # the only privilege it needs: ports 80 and 443
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
     environment:
       SITE_HOST: ${SITE_HOST:?set SITE_HOST}
     volumes:

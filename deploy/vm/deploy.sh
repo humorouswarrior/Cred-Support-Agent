@@ -10,6 +10,7 @@
 # (git archive HEAD), writes .env with the Groq key over ssh's stdin (never on a
 # command line), and starts the API behind Caddy with HTTPS on <ip-with-dashes>.sslip.io.
 #
+# CODE_ONLY=1 layers new code onto the image already on the VM (fast; for code and config changes only).
 # PREBUILT=1 builds the image on this machine and streams it to the VM instead of
 # building there: use it for 1 GB VMs (Oracle's E2.1.Micro), where building the
 # PyTorch layer would crawl through swap. The VM must have this machine's CPU
@@ -89,7 +90,14 @@ echo "== writing settings"
   printf 'CRED_DEMO_GLOBAL_PER_DAY=%s\nSITE_HOST=%s\n' "${CRED_DEMO_GLOBAL_PER_DAY:-300}" "$site"
 } | "${ssh_[@]}" 'umask 077 && cat > ~/cred-demo/src/deploy/vm/.env'
 
-if [[ "${PREBUILT:-}" == 1 ]]; then
+if [[ "${CODE_ONLY:-}" == 1 ]]; then
+  # The image on the VM already has every dependency and the embedding model: layer the new code on top of it there
+  # (seconds, nothing large crosses the network). Use a full deploy when requirements change.
+  echo "== layering the new code onto the image already on the VM"
+  "${ssh_[@]}" 'cd ~/cred-demo/src && printf "FROM cred-support-agent:deploy\nCOPY . /app\nUSER 10001\n" > /tmp/Dockerfile.code \
+    && sudo docker build -q -f /tmp/Dockerfile.code -t cred-support-agent:deploy . >/dev/null \
+    && cd deploy/vm && sudo docker compose up -d --no-build --remove-orphans && sudo docker image prune -f >/dev/null'
+elif [[ "${PREBUILT:-}" == 1 ]]; then
   echo "== building the image here and streaming it to the VM"
   remote_arch="$("${ssh_[@]}" uname -m)"
   [[ "$remote_arch" == "$(uname -m)" ]] || { echo "VM is $remote_arch, this machine is $(uname -m): build on the VM instead" >&2; exit 1; }

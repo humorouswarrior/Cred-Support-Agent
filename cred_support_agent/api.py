@@ -105,6 +105,30 @@ def _demo_gate(headers: Any, peer: str | None) -> None:
         raise HTTPException(status_code=429, detail=reason)
 
 
+# Security headers. Every response: no MIME sniffing, no framing, no referrer leaks, no powerful browser APIs.
+# The demo page also gets a strict Content-Security-Policy: it loads nothing from anywhere else and may only talk
+# to this server. (/docs keeps FastAPI's defaults: Swagger UI loads its assets from a CDN.)
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+}
+PAGE_CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+            "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next: Any) -> Any:
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    if request.url.path == "/":
+        response.headers["Content-Security-Policy"] = PAGE_CSP
+    return response
+
+
 @app.middleware("http")
 async def log_every_request(request: Request, call_next: Any) -> Any:
     """Task 12: exactly one JSON-lines entry for every HTTP request.

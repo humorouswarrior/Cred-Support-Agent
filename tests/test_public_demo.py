@@ -172,3 +172,18 @@ def test_a_backend_slower_than_the_deadline_falls_back(monkeypatch):
 def test_the_answer_names_its_backend(client):
     body = client.post("/ask", json={"query": "What are the KYC requirements?", "session_id": "backend-name"}).json()
     assert body["llm_backend"] == "mock" and body["fallback_reason"] is None
+
+
+# -- security headers -------------------------------------------------------------
+
+def test_every_response_carries_security_headers(client):
+    for path in ("/health", "/governance", "/"):
+        h = client.get(path).headers
+        assert h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY"
+        assert "camera=()" in h["permissions-policy"]
+
+
+def test_the_page_has_a_strict_content_security_policy(client):
+    csp = client.get("/").headers["content-security-policy"]
+    assert "default-src 'none'" in csp and "connect-src 'self'" in csp and "frame-ancestors 'none'" in csp
+    assert "content-security-policy" not in client.get("/health").headers  # the API and /docs keep their defaults
