@@ -30,7 +30,9 @@ def check(part: str, name: str):
 
 
 def _readme() -> str:
-    return (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+    """The capstone write-up the criteria refer to: docs/DESIGN.md (the README is now the project overview)."""
+    design = PROJECT_ROOT / "docs" / "DESIGN.md"
+    return (design if design.exists() else PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------- Part 1 --
@@ -193,8 +195,10 @@ def _p3_api():
     from cred_support_agent.api import app
 
     client = TestClient(app)
-    http = sorted(r.path for r in app.routes if getattr(r, "methods", None) and not r.path.startswith(("/docs", "/redoc", "/openapi")))
-    modelled = all(r.response_model is not None for r in app.routes if getattr(r, "methods", None) and not r.path.startswith(("/docs", "/redoc", "/openapi")))
+    api = [r for r in app.routes if getattr(r, "methods", None) and not r.path.startswith(("/docs", "/redoc", "/openapi"))
+           and getattr(r, "include_in_schema", True)]  # HTML pages (the demo page), like /docs, aren't API routes
+    http = sorted(r.path for r in api)
+    modelled = all(r.response_model is not None for r in api)
     with client.websocket_connect("/ws/chat?session_id=acc-ws") as socket:
         socket.receive_json()
         socket.send_json({"query": "What are the KYC rules?"})
