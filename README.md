@@ -2,6 +2,13 @@
 
 **Track completed: Cred (Banking & FinTech).**
 
+> **Live demo: https://130-210-42-157.sslip.io/** · a chat page that shows, for every answer, the
+> tools the agents called, the policy documents cited, the guardrails that fired and the review
+> verdict. The hosted crew runs on open models served by Groq (`gpt-oss-20b` for the two tool
+> agents, `gpt-oss-120b` for the composer); if Groq is slow or unavailable, the deterministic
+> pipeline answers instead and the page says so. Unofficial portfolio project, not affiliated with
+> CRED; all policies and loan records are synthetic.
+
 A support agent for Cred's lending-operations team: it answers loan-policy questions from
 a knowledge base, looks up loan application status, holds a conversation, is guarded
 against misuse, has every draft reviewed by an independent Autogen team before delivery,
@@ -38,6 +45,23 @@ network interface, and Docker images on Python 3.12 and 3.13 with `--network non
 
 Further reading: [`docs/GUIDE.md`](docs/GUIDE.md) for a plain-language overview and manual
 testing; [`docs/REQUEST_FLOW.md`](docs/REQUEST_FLOW.md) for stage-by-stage request traces.
+
+## Real models, fallback and hosting
+
+The mock stays the default. A real backend is opt-in through environment variables:
+
+| Variable | Meaning |
+|---|---|
+| `CRED_LLM_BACKEND` | `mock` (default), `groq/<model>` (key in `GROQ_API_KEY`), `local/<preset>` for a local OpenAI-compatible server such as llama.cpp (`CRED_LOCAL_LLM_URL`, default `http://127.0.0.1:8080/v1`) |
+| `CRED_LLM_AGENT_BACKEND` | optional second backend for the Retrieval and Lookup agents (free API tiers limit tokens per minute per model, so splitting the crew doubles the headroom) |
+| `CRED_LLM_FALLBACK` | backend that answers when the first one fails, e.g. `mock` or `local/coder` |
+| `CRED_LLM_DEADLINE` | seconds before the fallback takes over a slow answer (0 = off) |
+| `CRED_PUBLIC_DEMO=1` | public mode: `/add-document` and `/logs` return 403, questions are rate limited per visitor and per day |
+
+Every `/ask` response reports `llm_backend` and, when the fallback answered, `fallback_reason`.
+`GET /` serves the demo chat page. To host it, [`deploy/vm/deploy.sh`](deploy/vm/deploy.sh)
+deploys to any Ubuntu VM (Docker plus Caddy with automatic HTTPS); the live demo runs on an Oracle
+Cloud Always Free instance.
 
 ## Repository contents
 
