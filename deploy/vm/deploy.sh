@@ -73,6 +73,7 @@ for p in 80 443; do
 done
 sudo netfilter-persistent save >/dev/null 2>&1 || true
 mkdir -p ~/cred-demo
+sudo mkdir -p /srv/caddy-sites   # other demos on this VM put their Caddy sites here
 EOF
 
 echo "== copying the code (HEAD $(git -C "$repo" rev-parse --short HEAD))"

@@ -11,3 +11,7 @@
 		-Server
 	}
 }
+
+# Other demos on the same VM add their sites as files in /srv/caddy-sites on the host
+# (mounted read-only here); none is needed for this one.
+import /etc/caddy/sites/*.caddy

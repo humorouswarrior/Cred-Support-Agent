@@ -41,6 +41,7 @@ services:
       SITE_HOST: ${SITE_HOST:?set SITE_HOST}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /srv/caddy-sites:/etc/caddy/sites:ro   # other demos' sites on this VM (see the Caddyfile)
       - caddy_data:/data
       - caddy_config:/config
     depends_on: [app]
