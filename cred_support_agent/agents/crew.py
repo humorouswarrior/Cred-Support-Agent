@@ -36,6 +36,9 @@ assert (
 )
 
 from crewai import Agent, Crew, Process, Task  # noqa: E402
+import concurrent.futures  # noqa: E402
+import contextvars  # noqa: E402
+import logging  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
 from cred_support_agent.retrieval.generation import (  # noqa: E402
@@ -47,6 +50,7 @@ from cred_support_agent.safety.governance import (  # noqa: E402
     COMPOSER_AGENT_ROLE,
     LOOKUP_AGENT_ROLE,
     RETRIEVAL_AGENT_ROLE,
+    BudgetExceeded,
     RequestBudget,
     assert_tool_wiring,
     budget_scope,
@@ -64,20 +68,23 @@ from cred_support_agent.agents.tools import (  # noqa: E402
 )
 
 
+_LOG = logging.getLogger("cred_support_agent.crew")
+
+
 def _wire(tool: Any, role: str) -> Any:
     """Attach a tool to a role only if the least-autonomy policy permits it."""
     assert_tool_wiring(tool.name, role)
     return tool
 
 
-def build_composer_llm() -> Any:
+def build_composer_llm(backend: str | None = None) -> Any:
     """The Response Composer's model, declared with ``response_format`` (Task 9).
 
     The two specialist agents answer with tool calls and intermediate notes; only
     the Composer produces the customer-facing reply, so only its model is bound to
     the ``SupportResponse`` schema.
     """
-    return build_llm(response_format=SupportResponse)
+    return build_llm(backend, response_format=SupportResponse)
 
 
 def build_agents(llm: Any, composer_llm: Any | None = None) -> Dict[str, Agent]:
@@ -150,8 +157,8 @@ def build_crew(
         description=(
             "Search the Cred policy knowledge base for evidence that answers the "
             f"customer's question.\n{block}\n"
-            "Use your knowledge-base search tool. Report only what the retrieved "
-            "passages support."
+            "Use your knowledge-base search tool once, then reply with the tool's JSON "
+            "result exactly as returned: do not summarise or reword it."
         ),
         expected_output=(
             "A JSON object describing the retrieved policy evidence and the grounded "
@@ -163,7 +170,8 @@ def build_crew(
         description=(
             "If the customer's question names a Cred loan application record id, look "
             f"up that application's current state.\n{block}\n"
-            "If no record id is present, report that no lookup was required."
+            "If no record id is present, report that no lookup was required. If you "
+            "look one up, reply with the tool's JSON result exactly as returned."
         ),
         expected_output=(
             "A JSON object with the application status, amount and escalation score, or "
@@ -175,7 +183,14 @@ def build_crew(
         description=(
             "Merge the policy evidence and the application status into a single reply "
             f"for the customer.\n{block}\n"
-            "Use only what the other agents provided. Do not add policy of your own."
+            "Use only what the other agents provided. Do not add policy of your own.\n"
+            "Their results carry ready-made 'answer' texts. Build the reply from them: "
+            "put the application status answer first (keep its status, amount, age, "
+            "escalation score and cutoff), then the policy answer. Never say a status is "
+            "unavailable when a status answer was supplied. End the reply with exactly one "
+            "tag listing every policy document id used, like [source: KB-008, KB-013], and "
+            "put the same ids in citations. If the policy result says the knowledge base "
+            "does not cover the question, reply with that answer unchanged."
         ),
         expected_output="A SupportResponse JSON object.",
         agent=agents["composer"],
@@ -219,6 +234,10 @@ class CrewRunResult:
     draft_answer: str | None = None
     #: True when a test/demo hook deliberately altered the draft (Task 14 demo).
     draft_altered: bool = False
+    #: The LLM backend whose crew produced this answer, and why the first one was
+    #: abandoned when the fallback answered (exception class name).
+    backend: str = ""
+    fallback_reason: str | None = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -233,6 +252,8 @@ class CrewRunResult:
             "review": self.review,
             "retrieval_top1": (self.retrieval or {}).get("top1_similarity"),
             "lookup_record_id": (self.lookup or {}).get("record_id"),
+            "backend": self.backend,
+            "fallback_reason": self.fallback_reason,
         }
 
 
@@ -279,9 +300,57 @@ SCHEMA_REFUSAL = (
 def run_crew(
     question: str, llm: Any | None = None, composer_llm: Any | None = None
 ) -> CrewRunResult:
-    """Kick off the crew for one (already guardrailed) question."""
-    llm = llm or build_llm()
-    composer_llm = composer_llm or build_composer_llm()
+    """Kick off the crew for one (already guardrailed) question.
+
+    With the configured backend (no models passed in), a failure of the language
+    model - a timeout, a rate limit, a refused connection, or no answer within
+    CRED_LLM_DEADLINE - is retried once on CRED_LLM_FALLBACK when one is set.
+    Budget rejections are never retried.
+    """
+    if llm is not None or composer_llm is not None:
+        return _run_crew_once(question, llm or build_llm(), composer_llm or build_composer_llm(), "custom")
+    primary = _config.LLM_BACKEND
+    agents = _config.LLM_AGENT_BACKEND or primary
+    fallback = _config.LLM_FALLBACK
+    label = primary if agents == primary else f"{primary} (agents: {agents})"
+    try:
+        if fallback and fallback != primary and _config.LLM_DEADLINE_S > 0:
+            return _with_deadline(
+                lambda: _run_crew_once(question, build_llm(agents), build_composer_llm(primary), label),
+                _config.LLM_DEADLINE_S,
+            )
+        return _run_crew_once(question, build_llm(agents), build_composer_llm(primary), label)
+    except BudgetExceeded:
+        raise
+    except Exception as exc:  # the model call failed; CrewAI re-raises provider errors
+        if not fallback or fallback == primary:
+            raise
+        _LOG.warning("LLM backend %s failed (%s: %s); answering with %s",
+                     label, type(exc).__name__, str(exc)[:200], fallback)
+        result = _run_crew_once(question, build_llm(fallback), build_composer_llm(fallback), fallback)
+        result.fallback_reason = type(exc).__name__
+        return result
+
+
+class DeadlineExceeded(TimeoutError):
+    """The configured backend did not answer within CRED_LLM_DEADLINE seconds."""
+
+
+_DEADLINE_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="crew-deadline")
+
+
+def _with_deadline(fn: Callable[[], CrewRunResult], seconds: float) -> CrewRunResult:
+    """Run ``fn`` (with this request's context: budget, trace) and give up waiting
+    after ``seconds``. The abandoned run finishes in the background and is ignored."""
+    ctx = contextvars.copy_context()
+    future = _DEADLINE_POOL.submit(ctx.run, fn)
+    try:
+        return future.result(timeout=seconds)
+    except concurrent.futures.TimeoutError:
+        raise DeadlineExceeded(f"no answer within {seconds:g} s") from None
+
+
+def _run_crew_once(question: str, llm: Any, composer_llm: Any, backend: str) -> CrewRunResult:
     crew, _ = build_crew(question, llm, composer_llm)
 
     # Runtime least-autonomy enforcement is installed at the framework level:
@@ -319,6 +388,7 @@ def run_crew(
         lookup=lookup,
         guardrail_flags=list(response.guardrail_flags),
         blocked=blocked,
+        backend=backend,
     )
 
 

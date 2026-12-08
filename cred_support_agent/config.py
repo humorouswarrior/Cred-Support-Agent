@@ -145,6 +145,30 @@ GROUNDEDNESS_MIN_SUPPORT = 0.45         # share of answer content words seen in 
 
 LLM_BACKEND = os.environ.get("CRED_LLM_BACKEND", "mock").strip().lower()
 
+# Optional real backends (opt-in; every acceptance check runs on the mock):
+#   groq/<model>     Groq's OpenAI-compatible API, key in GROQ_API_KEY
+#   local/<preset>   a local OpenAI-compatible server such as llama.cpp's llama-server
+#                    (CRED_LOCAL_LLM_URL, default http://127.0.0.1:8080/v1)
+#   anything else    passed to CrewAI's LLM() as is
+# CRED_LLM_FALLBACK names a second backend (often "mock" or "local/<preset>") that
+# answers when the first one fails or times out; the response says which answered.
+LLM_FALLBACK = os.environ.get("CRED_LLM_FALLBACK", "").strip().lower()
+# Optional: a different backend for the two tool-calling specialist agents (Retrieval
+# and Lookup); the Response Composer keeps CRED_LLM_BACKEND. Free API tiers limit
+# tokens per minute per model, so splitting the crew across two models doubles the
+# headroom, and a small fast model is enough for "call one tool, return its result".
+LLM_AGENT_BACKEND = os.environ.get("CRED_LLM_AGENT_BACKEND", "").strip().lower()
+LOCAL_LLM_URL = os.environ.get("CRED_LOCAL_LLM_URL", "http://127.0.0.1:8080/v1")
+# A model on a local GPU reads long prompts far slower than a hosted API, so it gets
+# its own (longer) per-call timeout.
+LOCAL_LLM_TIMEOUT_S = float(os.environ.get("CRED_LOCAL_LLM_TIMEOUT", "180"))
+LLM_TIMEOUT_S = float(os.environ.get("CRED_LLM_TIMEOUT", "30"))
+LLM_MAX_RETRIES = int(os.environ.get("CRED_LLM_MAX_RETRIES", "1"))
+# With a fallback set: the longest the configured backend's crew may take for one
+# question before the fallback answers instead (0 = no deadline). Covers what a
+# per-call timeout cannot: retries, rate-limit waits and a model looping on a tool.
+LLM_DEADLINE_S = float(os.environ.get("CRED_LLM_DEADLINE", "0"))
+
 
 def is_mock_backend() -> bool:
     """MOCK_LLM is the default and the only mode required for acceptance."""

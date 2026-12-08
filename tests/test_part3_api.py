@@ -255,6 +255,8 @@ def test_every_http_route_declares_a_pydantic_response_model():
         methods = getattr(route, "methods", None) or set()
         if route.path.startswith(("/docs", "/redoc", "/openapi")) or not methods:
             continue
+        if not getattr(route, "include_in_schema", True):  # HTML pages (the demo page), like /docs
+            continue
         assert route.response_model is not None, route.path
 
 

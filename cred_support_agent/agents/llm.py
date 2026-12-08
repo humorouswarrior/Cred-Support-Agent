@@ -24,6 +24,8 @@ Two pitfalls called out in the brief are avoided explicitly:
 
 from __future__ import annotations
 
+import os
+
 import hashlib
 import json
 import re
@@ -541,15 +543,37 @@ class MockLLM(BaseLLM):
             budget.charge(prompt_text, completion_text, label=self.llm_type)
 
 
-def build_llm(**overrides: Any) -> BaseLLM:
-    """Return the configured LLM. MOCK_LLM unless a backend is opted into."""
-    from cred_support_agent.config import LLM_BACKEND, is_mock_backend
+def build_llm(backend: str | None = None, **overrides: Any) -> BaseLLM:
+    """Return the configured LLM. MOCK_LLM unless a backend is opted into.
 
-    if is_mock_backend():
+    ``backend`` defaults to ``CRED_LLM_BACKEND``; the crew passes the agent or
+    fallback backend here.
+    """
+    from cred_support_agent.config import (
+        LLM_BACKEND, LLM_MAX_RETRIES, LLM_TIMEOUT_S, LOCAL_LLM_TIMEOUT_S, LOCAL_LLM_URL,
+    )
+
+    backend = (backend or LLM_BACKEND).strip().lower()
+    if backend == "mock":
         return MockLLM(**overrides)
 
     # Optional, opt-in only. Every acceptance check in this repo passes without
-    # ever reaching this branch.
-    from crewai import LLM  # pragma: no cover - requires a key and a network
+    # ever reaching this point.
+    from crewai import LLM  # pragma: no cover - requires a model server
 
-    return LLM(model=LLM_BACKEND, temperature=0.0, **overrides)  # pragma: no cover
+    common: Dict[str, Any] = {"temperature": 0.0, "timeout": LLM_TIMEOUT_S, "max_retries": LLM_MAX_RETRIES}
+    provider, _, model = backend.partition("/")
+    if provider in ("groq", "local"):  # pragma: no cover - requires a model server
+        # Both serve the OpenAI API, so CrewAI's native OpenAI provider reaches them
+        # directly (no LiteLLM). An explicit provider keeps the model id whole, e.g.
+        # "openai/gpt-oss-120b" as Groq names it.
+        if provider == "groq":
+            url = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+            key = os.environ["GROQ_API_KEY"]
+        else:
+            url, key = LOCAL_LLM_URL, os.environ.get("CRED_LOCAL_LLM_KEY", "local")
+            common["timeout"] = LOCAL_LLM_TIMEOUT_S
+        if "gpt-oss" in model:
+            common["reasoning_effort"] = "low"  # short replies; long reasoning only costs time and tokens
+        return LLM(model=model, provider="openai", base_url=url, api_key=key, **common, **overrides)
+    return LLM(model=backend, **common, **overrides)  # pragma: no cover

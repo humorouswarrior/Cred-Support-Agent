@@ -7,6 +7,10 @@ HTTP
   GET  /governance    - risk classification, autonomy matrix, budget caps
   GET  /logs          - recent structured log entries (masked)
   POST /session/{id}/reset - clear one conversation's memory
+  GET  /              - the demo chat page (web/index.html)
+
+With CRED_PUBLIC_DEMO=1 (the hosted demo), /add-document and /logs are refused and
+questions are rate limited; see public_demo.py.
 
 WebSocket
   /ws/chat            - multi-turn chat on one session, tolerant of disconnects
@@ -27,10 +31,11 @@ from typing import Any, AsyncIterator, Dict, List
 import os
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ValidationError
 
-from cred_support_agent.config import LLM_BACKEND
+from cred_support_agent import public_demo
+from cred_support_agent.config import LLM_BACKEND, LLM_FALLBACK, PROJECT_ROOT
 from cred_support_agent.safety.governance import (
     LEAST_AUTONOMY_EXPLANATION,
     BudgetExceeded,
@@ -74,10 +79,30 @@ app = FastAPI(
     version="1.0.0",
     description=(
         "Banking & FinTech (Cred) support agent: grounded loan-policy Q&A and loan "
-        "application status lookup, running on a deterministic MOCK_LLM with no API "
-        "keys and no outbound network calls."
+        "application status lookup. "
+        + ("Running on a deterministic MOCK_LLM with no API keys and no outbound network calls."
+           if LLM_BACKEND == "mock" else f"The CrewAI crew runs on {LLM_BACKEND}"
+           + (f", falling back to {LLM_FALLBACK} if it fails." if LLM_FALLBACK else "."))
+        + (" Public demo: /add-document and /logs are turned off and questions are rate limited."
+           if public_demo.ENABLED else "")
     ),
 )
+
+WEB_PAGE = PROJECT_ROOT / "web" / "index.html"
+
+
+@app.get("/", include_in_schema=False)
+def get_page() -> FileResponse:
+    return FileResponse(WEB_PAGE, media_type="text/html")
+
+
+def _demo_gate(headers: Any, peer: str | None) -> None:
+    """In public-demo mode, count one question against the rate limits (429 if over)."""
+    if not public_demo.ENABLED:
+        return
+    allowed, reason = public_demo.LIMITER.check(public_demo.client_key(headers, peer))
+    if not allowed:
+        raise HTTPException(status_code=429, detail=reason)
 
 
 @app.middleware("http")
@@ -147,11 +172,14 @@ def get_governance() -> GovernanceResponse:
 
 @app.get("/logs", response_model=LogsResponse)
 def get_logs(limit: int = 20) -> LogsResponse:
+    if public_demo.ENABLED:
+        raise HTTPException(status_code=403, detail=public_demo.DISABLED_DETAIL)
     return LogsResponse(entries=read_log(limit=max(1, min(limit, 200))))
 
 
 @app.post("/ask", response_model=AskResponse)
-def post_ask(payload: AskRequest) -> AskResponse:
+def post_ask(payload: AskRequest, request: Request) -> AskResponse:
+    _demo_gate(request.headers, request.client.host if request.client else None)
     try:
         result = ask(
             payload.query,
@@ -170,11 +198,15 @@ def post_ask(payload: AskRequest) -> AskResponse:
         review=result["review"],
         cached=result["cached"],
         latency_ms=result["latency_ms"],
+        llm_backend=result.get("llm_backend") or "",
+        fallback_reason=result.get("fallback_reason"),
     )
 
 
 @app.post("/add-document", response_model=AddDocumentResponse)
 def post_add_document(payload: AddDocumentRequest) -> AddDocumentResponse:
+    if public_demo.ENABLED:
+        raise HTTPException(status_code=403, detail=public_demo.DISABLED_DETAIL)
     result = add_document(payload.model_dump())
     return AddDocumentResponse(**result)
 
@@ -210,6 +242,14 @@ async def websocket_chat(websocket: WebSocket) -> None:
                         session_id=session_id,
                         detail={"validation_errors": json.loads(exc.json())},
                     ).model_dump_json()
+                )
+                continue
+
+            try:
+                _demo_gate(websocket.headers, websocket.client.host if websocket.client else None)
+            except HTTPException as exc:
+                await websocket.send_text(
+                    ChatReply(type="rejected", session_id=session_id, detail={"reason": exc.detail}).model_dump_json()
                 )
                 continue
 

@@ -97,6 +97,8 @@ def ask(
             escalation_recommended=response.escalation_recommended,
             confidence=response.confidence,
             crew_model_calls=result.llm_calls,
+            llm_backend=result.backend,
+            llm_fallback_reason=result.fallback_reason,
             budget=result.budget,
             review_approved=(result.review or {}).get("approved"),
             resolved_question=turn.get("resolved_question"),
@@ -115,6 +117,8 @@ def ask(
         "resolved_question": turn.get("resolved_question"),
         "carried_record_id": turn.get("carried_record_id"),
         "latency_ms": round((time.perf_counter() - started) * 1000, 3),
+        "llm_backend": result.backend,
+        "fallback_reason": result.fallback_reason,
         # Whether *this* request's policy answer came from cache.
         "cached": bool((result.retrieval or {}).get("cached")),
     }

@@ -108,6 +108,10 @@ class AskResponse(BaseModel):
     review: Dict[str, Any] | None = None
     cached: bool = False
     latency_ms: float = 0.0
+    #: Which LLM backend's crew answered ("" when no model ran, e.g. a blocked
+    #: request), and why the configured backend was abandoned if the fallback did.
+    llm_backend: str = ""
+    fallback_reason: str | None = None
 
 
 class AddDocumentRequest(BaseModel):
