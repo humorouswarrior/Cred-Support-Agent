@@ -54,11 +54,18 @@ if ! sudo docker compose version >/dev/null 2>&1; then
   sudo -E apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-compose-plugin >/dev/null
   sudo usermod -aG docker "$USER"
 fi
-# small VMs (1 GB): add 2 GB of swap so the image build and the app fit
-if [ "$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)" -lt 3000 ] && ! swapon --show | grep -q .; then
-  sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap -q /swapfile && sudo swapon /swapfile
-  echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+# small VMs (1 GB): add 2 GB of swap so the app fits; without it the VM freezes when
+# memory runs out. fallocate is not supported on every filesystem, so fall back to dd,
+# and stop if swap still isn't active.
+if [ "$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)" -lt 3000 ] && [ -z "$(swapon --noheadings --show)" ]; then
+  [ -f /swapfile ] || sudo fallocate -l 2G /swapfile 2>/dev/null || sudo dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+  sudo chmod 600 /swapfile
+  sudo mkswap /swapfile >/dev/null 2>&1 || true
+  sudo swapon /swapfile 2>/dev/null || { sudo rm -f /swapfile; sudo dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none; sudo chmod 600 /swapfile; sudo mkswap /swapfile >/dev/null; sudo swapon /swapfile; }
+  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+  sudo sysctl -q vm.swappiness=60
 fi
+[ "$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)" -ge 3000 ] || [ -n "$(swapon --noheadings --show)" ] || { echo "swap could not be enabled" >&2; exit 1; }
 # Oracle's Ubuntu images REJECT everything but ssh in iptables: allow 80 and 443
 for p in 80 443; do
   sudo iptables -C INPUT -p tcp --dport $p -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 5 -p tcp --dport $p -j ACCEPT
