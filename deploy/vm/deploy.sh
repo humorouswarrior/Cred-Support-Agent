@@ -37,9 +37,21 @@ fi
 echo "== preparing the VM"
 "${ssh_[@]}" 'bash -s' <<'EOF'
 set -euo pipefail
-if ! command -v docker >/dev/null; then
+if ! sudo docker compose version >/dev/null 2>&1; then
+  # Docker Engine + the compose plugin from Docker's own apt repository (works on
+  # every Ubuntu release; older ones don't package compose v2)
+  export DEBIAN_FRONTEND=noninteractive
+  echo iptables-persistent iptables-persistent/autosave_v4 boolean true | sudo debconf-set-selections
+  echo iptables-persistent iptables-persistent/autosave_v6 boolean true | sudo debconf-set-selections
   sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose-v2 iptables-persistent >/dev/null
+  sudo -E apt-get install -y -qq ca-certificates curl iptables-persistent >/dev/null
+  sudo install -m 0755 -d /etc/apt/keyrings
+  sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  sudo chmod a+r /etc/apt/keyrings/docker.asc
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+    | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+  sudo apt-get update -qq
+  sudo -E apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-compose-plugin >/dev/null
   sudo usermod -aG docker "$USER"
 fi
 # small VMs (1 GB): add 2 GB of swap so the image build and the app fit
