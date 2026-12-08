@@ -54,6 +54,15 @@ The hosted demo runs with `CRED_PUBLIC_DEMO=1`:
 - The deploy script publishes only committed files (`git archive`), opens only ports 80 and 443, and verifies that
   swap exists before starting, so a small VM can't freeze when memory runs out.
 
+## Dependencies
+
+Dependabot watches the locked dependencies (`constraints.txt`) and the Docker base image, and GitHub's vulnerability
+alerts are on. As of December 2026 it reports advisories against **ChromaDB** (pre-authentication code injection and
+RBAC/tenant checks), all in **Chroma's own HTTP server** and its auth providers, with no patched release yet. This
+project uses Chroma **embedded** (`chromadb.PersistentClient` inside the app process): no Chroma server runs and
+nothing listens for Chroma's API, so those code paths aren't reachable. The pin will move as soon as a fixed release
+exists.
+
 ## What isn't covered
 
 The demo has no user accounts: anyone can ask questions within the rate limits. Model replies are checked by the
