@@ -1,0 +1,28 @@
+# Every push: the full check suite on the deterministic mock (no API keys, no model calls) and a lint pass for
+# real bugs. bootstrap.py installs the locked dependencies (CPU-only PyTorch) and the embedding model.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: constraints.txt}
+      - name: Install the locked dependencies and the embedding model
+        run: python bootstrap.py --system
+      - name: Lint (Ruff, bug-class rules only)
+        run: pipx run ruff==0.8.4 check --select E9,F63,F7,F82 cred_support_agent tests scripts
+      - name: Checks
+        run: python -m pytest -q -p no:cacheprovider
+      - name: Acceptance criteria
+        run: python scripts/acceptance_check.py
