@@ -468,7 +468,7 @@ pydantic-core==2.41.5
     # via
     #   instructor
     #   pydantic
-pydantic-settings==2.15.0
+pydantic-settings==2.16.4
     # via
     #   crewai
     #   crewai-cli
