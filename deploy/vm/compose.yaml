@@ -3,6 +3,7 @@
 #   docker compose up -d --build
 services:
   app:
+    image: cred-support-agent:deploy   # built here, or built elsewhere and loaded (deploy.sh PREBUILT=1)
     build:
       context: ../..
     command: ["uvicorn", "cred_support_agent.api:app", "--host", "0.0.0.0", "--port", "8000"]

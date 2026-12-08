@@ -10,6 +10,11 @@
 # (git archive HEAD), writes .env with the Groq key over ssh's stdin (never on a
 # command line), and starts the API behind Caddy with HTTPS on <ip-with-dashes>.sslip.io.
 #
+# PREBUILT=1 builds the image on this machine and streams it to the VM instead of
+# building there: use it for 1 GB VMs (Oracle's E2.1.Micro), where building the
+# PyTorch layer would crawl through swap. The VM must have this machine's CPU
+# architecture (x86_64 here).
+#
 # Settings (env, with defaults): CRED_GROQ_MODEL=openai/gpt-oss-120b,
 # CRED_GROQ_AGENT_MODEL=openai/gpt-oss-20b, CRED_LLM_DEADLINE=25,
 # CRED_DEMO_GLOBAL_PER_DAY=300, SITE_HOST=<ip>.sslip.io.
@@ -65,8 +70,18 @@ echo "== writing settings"
   printf 'CRED_DEMO_GLOBAL_PER_DAY=%s\nSITE_HOST=%s\n' "${CRED_DEMO_GLOBAL_PER_DAY:-300}" "$site"
 } | "${ssh_[@]}" 'umask 077 && cat > ~/cred-demo/src/deploy/vm/.env'
 
-echo "== building and starting (the first build takes several minutes)"
-"${ssh_[@]}" 'cd ~/cred-demo/src/deploy/vm && sudo docker compose up -d --build --remove-orphans && sudo docker image prune -f >/dev/null'
+if [[ "${PREBUILT:-}" == 1 ]]; then
+  echo "== building the image here and streaming it to the VM"
+  remote_arch="$("${ssh_[@]}" uname -m)"
+  [[ "$remote_arch" == "$(uname -m)" ]] || { echo "VM is $remote_arch, this machine is $(uname -m): build on the VM instead" >&2; exit 1; }
+  git -C "$repo" archive --format=tar HEAD | DOCKER_BUILDKIT=0 docker build -q --memory 3g -t cred-support-agent:deploy - >/dev/null
+  docker save cred-support-agent:deploy | gzip -1 | "${ssh_[@]}" 'gunzip | sudo docker load -q'
+  echo "== starting"
+  "${ssh_[@]}" 'cd ~/cred-demo/src/deploy/vm && sudo docker compose up -d --no-build --remove-orphans && sudo docker image prune -f >/dev/null'
+else
+  echo "== building and starting (the first build takes several minutes)"
+  "${ssh_[@]}" 'cd ~/cred-demo/src/deploy/vm && sudo docker compose up -d --build --remove-orphans && sudo docker image prune -f >/dev/null'
+fi
 
 echo "== waiting for https://$site"
 for _ in $(seq 1 60); do
